@@ -11,7 +11,7 @@
 [![Google Drive](https://img.shields.io/badge/Google%20Drive-4285F4?style=for-the-badge&logo=googledrive&logoColor=white)](https://developers.google.com/drive)
 [![License](https://img.shields.io/badge/License-Not%20Specified-lightgrey?style=for-the-badge)](#license)
 
-**Browse, upload, monitor, and share** across multiple Google Drive accounts from a single FastAPI dashboard.
+**Create a Drive-Pool account, connect your Google Drives, and browse, search, upload, monitor, and share** from one beautiful FastAPI workspace.
 
 [Getting Started](#-quick-start) · [Features](#-features) · [Configuration](#-configuration) · [Security](#-security) · [Contributing](#-contributing)
 
@@ -40,8 +40,10 @@ Google Account C ─┘     ├─ Targeted uploads
 
 | Feature | What it does |
 | :--- | :--- |
+| **Platform accounts** | Register and sign in to a Drive-Pool account |
 | **Multi-account dashboard** | Connect several Google accounts and view them side by side |
-| **Storage overview** | Track used, available, and known finite quota across drives |
+| **Storage overview** | Compare used and available storage with individual per-drive usage trackers |
+| **Global search** | Search file names and indexed content across connected drives |
 | **Folder browser** | Navigate folders, files, and nested locations in each account |
 | **Account-aware uploads** | Choose the destination account and folder for every upload |
 | **Link sharing** | Set Viewer, Commenter, or Editor access—or remove link access |
@@ -136,19 +138,21 @@ pip install -r requirements.txt
 
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Copy the generated key and create a `.env` file in the project root:
+Use the first value for token encryption and the second for session signing. Create a `.env` file in the project root:
 
 ```dotenv
 TOKEN_ENCRYPTION_KEY=your-generated-fernet-key
+SESSION_SECRET_KEY=your-generated-session-secret
 GOOGLE_CLIENT_SECRETS_FILE=credentials.json
 GOOGLE_REDIRECT_URI=http://localhost:8000/auth/google/callback
 DATABASE_PATH=data/drivepool.sqlite3
 ```
 
 > [!WARNING]
-> Keep `TOKEN_ENCRYPTION_KEY` private and unchanged. Losing or changing it will make previously stored credentials unreadable.
+> Keep both secrets private and unchanged. Losing or changing `TOKEN_ENCRYPTION_KEY` will make previously stored credentials unreadable.
 
 ### 5. Start Drive-Pool
 
@@ -156,7 +160,7 @@ DATABASE_PATH=data/drivepool.sqlite3
 uvicorn app.main:app --reload
 ```
 
-Open **[http://localhost:8000](http://localhost:8000)** and connect a Google account.
+Open **[http://localhost:8000](http://localhost:8000)**, create a Drive-Pool account, and then connect a Google account.
 
 The health endpoint is available at **[http://localhost:8000/health](http://localhost:8000/health)**.
 
@@ -165,9 +169,11 @@ The health endpoint is available at **[http://localhost:8000/health](http://loca
 | Setting | Required | Default | Purpose |
 | :--- | :---: | :--- | :--- |
 | `TOKEN_ENCRYPTION_KEY` | Yes | — | Fernet key for encrypted credentials and OAuth state |
+| `SESSION_SECRET_KEY` | Recommended | `TOKEN_ENCRYPTION_KEY` | Signs the platform's session cookie |
 | `GOOGLE_CLIENT_SECRETS_FILE` | No | `credentials.json` | Google OAuth client JSON |
 | `GOOGLE_REDIRECT_URI` | No | `http://localhost:8000/auth/google/callback` | OAuth callback URL |
 | `DATABASE_PATH` | No | `data/drivepool.sqlite3` | Local SQLite database location |
+| `APP_HTTPS` | No | `false` | Set to `true` behind HTTPS so session cookies are marked secure |
 
 Environment variables in `.env` are loaded from the project root.
 

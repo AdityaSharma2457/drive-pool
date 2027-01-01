@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ 'Create account' if mode == 'register' else 'Sign in' }} | Drive-Pool</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+</head>
+<body class="auth-page">
+  <main class="auth-shell">
+    <section class="auth-visual">
+      <a class="brand auth-brand" href="/"><span class="brand-mark">D</span><span>Drive-Pool</span></a>
+      <div class="auth-visual-copy">
+        <p class="eyebrow">ONE UNIFIED WORKSPACE</p>
+        <h1>All your drives,<br><span>one calm view.</span></h1>
+        <p>Connect the Google accounts you own and manage storage, files, uploads, and sharing without changing tabs.</p>
+      </div>
+      <div class="auth-orbit" aria-hidden="true"><span></span><span></span><span></span></div>
+    </section>
+
+    <section class="auth-card-wrap">
+      <div class="auth-card">
+        <p class="eyebrow">{{ 'WELCOME' if mode == 'register' else 'WELCOME BACK' }}</p>
+        <h2>{{ 'Create your account' if mode == 'register' else 'Sign in to Drive-Pool' }}</h2>
+        {% if error %}<div class="auth-error" role="alert">{{ error }}</div>{% endif %}
+        <form class="auth-form" method="post" action="/{{ mode }}">
+          {% if mode == 'register' %}
+            <label>Full name<input type="text" name="name" autocomplete="name" required></label>
+          {% endif %}
+          <label>Email address<input type="email" name="email" autocomplete="email" required></label>
+          <label>Password<input type="password" name="password" autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}" minlength="8" required></label>
+          <button class="button button-primary auth-submit" type="submit">{{ 'Create account' if mode == 'register' else 'Sign in' }}</button>
+        </form>
+        <p class="auth-switch">
+          {% if mode == 'register' %}
+            Already have an account? <a href="/login">Sign in</a>
+          {% else %}
+            New to Drive-Pool? <a href="/register">Create an account</a>
+          {% endif %}
+        </p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

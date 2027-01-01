@@ -6,16 +6,71 @@ from fastapi.testclient import TestClient
 from app import main, store
 
 
+def create_test_session(client):
+    response = client.post(
+        "/register",
+        data={
+            "name": "Test User",
+            "email": "owner@example.com",
+            "password": "test-password",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+
 def test_dashboard_health_and_static_assets(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "drivepool.sqlite3")
 
     with TestClient(main.app) as client:
+        create_test_session(client)
         response = client.get("/")
 
         assert response.status_code == 200
         assert "No drives connected" in response.text
         assert client.get("/health").json() == {"status": "ok"}
         assert client.get("/static/style.css").status_code == 200
+
+
+def test_dashboard_shows_per_drive_storage_and_reconnect_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "drivepool.sqlite3")
+    monkeypatch.setattr(
+        main,
+        "list_accounts",
+        lambda _path, _user_id=None: [
+            {"email": "one@example.com"},
+            {"email": "two@example.com"},
+        ],
+    )
+
+    def drive_usage(account, _user_id):
+        if account["email"] == "one@example.com":
+            return main.DriveUsage(
+                email="one@example.com",
+                display_name="Personal Drive",
+                used_bytes=75_000_000_000,
+                limit_bytes=100_000_000_000,
+            )
+        return main.DriveUsage(
+            email="two@example.com",
+            error="Reconnect this account to refresh its quota.",
+        )
+
+    monkeypatch.setattr(main, "_read_drive_usage", drive_usage)
+
+    with TestClient(main.app) as client:
+        create_test_session(client)
+        response = client.get("/")
+
+    assert response.status_code == 200
+    assert "Storage by drive" in response.text
+    assert '<details class="storage-breakdown">' in response.text
+    assert "class=\"storage-donut" in response.text
+    assert "Personal Drive" in response.text
+    assert "75 percent of quota used for one@example.com" in response.text
+    assert "one@example.com" in response.text
+    assert "Needs attention" in response.text
+    assert "Reconnect</a>" in response.text
 
 
 def test_oauth_callback_reuses_pkce_verifier(tmp_path, monkeypatch):
@@ -65,6 +120,7 @@ def test_oauth_callback_reuses_pkce_verifier(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "build", lambda *_args, **_kwargs: service)
 
     with TestClient(main.app) as client:
+        create_test_session(client)
         first_login = client.get("/auth/google", follow_redirects=False)
         second_login = client.get("/auth/google", follow_redirects=False)
         client.cookies.clear()
@@ -84,6 +140,14 @@ def test_oauth_callback_reuses_pkce_verifier(tmp_path, monkeypatch):
     assert flow_calls[2]["code_verifier"] == verifiers[0]
     assert flow_calls[3]["code_verifier"] == verifiers[1]
     assert store.consume_oauth_state(main.DATABASE_PATH, "test-state-one") is None
+    test_user = store.authenticate_user(
+        main.DATABASE_PATH, "owner@example.com", "test-password"
+    )
+    assert [
+        account["email"]
+        for account in store.list_accounts(main.DATABASE_PATH, test_user["id"])
+    ] == ["test@example.com"]
+    assert store.list_accounts(main.DATABASE_PATH) == []
 
 
 def test_oauth_scope_relaxation_is_restored_after_token_exchange(monkeypatch):
@@ -114,8 +178,8 @@ def test_loopback_oauth_callback_allows_local_http_transport():
 
 def test_drive_browser_lists_folder_contents(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "drivepool.sqlite3")
-    monkeypatch.setattr(main, "list_accounts", lambda _path: [{"email": "user@example.com"}])
-    monkeypatch.setattr(main, "_account_has_scope", lambda _email, _scope: True)
+    monkeypatch.setattr(main, "list_accounts", lambda _path, _user_id=None: [{"email": "user@example.com"}])
+    monkeypatch.setattr(main, "_account_has_scope", lambda _email, _scope, _user_id=None: True)
 
     class FilesApi:
         def get(self, **_kwargs):
@@ -147,9 +211,10 @@ def test_drive_browser_lists_folder_contents(tmp_path, monkeypatch):
             }
 
     files_api = FilesApi()
-    monkeypatch.setattr(main, "_drive_service", lambda _email: SimpleNamespace(files=lambda: files_api))
+    monkeypatch.setattr(main, "_drive_service", lambda _email, _user_id=None: SimpleNamespace(files=lambda: files_api))
 
     with TestClient(main.app) as client:
+        create_test_session(client)
         response = client.get(
             "/accounts/user%40example.com/files?folder_id=folder_1"
         )
@@ -167,7 +232,7 @@ def test_drive_browser_lists_folder_contents(tmp_path, monkeypatch):
 
 def test_upload_targets_selected_drive_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "drivepool.sqlite3")
-    monkeypatch.setattr(main, "list_accounts", lambda _path: [{"email": "user@example.com"}])
+    monkeypatch.setattr(main, "list_accounts", lambda _path, _user_id=None: [{"email": "user@example.com"}])
     created = {}
 
     class FilesApi:
@@ -179,9 +244,10 @@ def test_upload_targets_selected_drive_folder(tmp_path, monkeypatch):
             return {"id": "new_file", "name": "hello.txt"}
 
     files_api = FilesApi()
-    monkeypatch.setattr(main, "_drive_service", lambda _email: SimpleNamespace(files=lambda: files_api))
+    monkeypatch.setattr(main, "_drive_service", lambda _email, _user_id=None: SimpleNamespace(files=lambda: files_api))
 
     with TestClient(main.app) as client:
+        create_test_session(client)
         response = client.post(
             "/accounts/user%40example.com/upload",
             data={"folder_id": "folder_1"},
@@ -196,8 +262,8 @@ def test_upload_targets_selected_drive_folder(tmp_path, monkeypatch):
 
 def test_file_link_access_can_be_created_updated_and_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "drivepool.sqlite3")
-    monkeypatch.setattr(main, "list_accounts", lambda _path: [{"email": "user@example.com"}])
-    monkeypatch.setattr(main, "_account_has_scope", lambda _email, _scope: True)
+    monkeypatch.setattr(main, "list_accounts", lambda _path, _user_id=None: [{"email": "user@example.com"}])
+    monkeypatch.setattr(main, "_account_has_scope", lambda _email, _scope, _user_id=None: True)
     operations = []
 
     class FilesApi:
@@ -236,9 +302,10 @@ def test_file_link_access_can_be_created_updated_and_removed(tmp_path, monkeypat
         files=lambda: files_api,
         permissions=lambda: permissions_api,
     )
-    monkeypatch.setattr(main, "_drive_service", lambda _email: service)
+    monkeypatch.setattr(main, "_drive_service", lambda _email, _user_id=None: service)
 
     with TestClient(main.app) as client:
+        create_test_session(client)
         update_response = client.post(
             "/accounts/user%40example.com/files/file_1/share",
             data={"role": "writer", "folder_id": "folder_1"},
@@ -260,8 +327,8 @@ def test_file_link_access_can_be_created_updated_and_removed(tmp_path, monkeypat
 
 def test_file_link_access_creates_anyone_permission(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "drivepool.sqlite3")
-    monkeypatch.setattr(main, "list_accounts", lambda _path: [{"email": "user@example.com"}])
-    monkeypatch.setattr(main, "_account_has_scope", lambda _email, _scope: True)
+    monkeypatch.setattr(main, "list_accounts", lambda _path, _user_id=None: [{"email": "user@example.com"}])
+    monkeypatch.setattr(main, "_account_has_scope", lambda _email, _scope, _user_id=None: True)
     created = {}
 
     class FilesApi:
@@ -288,9 +355,10 @@ def test_file_link_access_creates_anyone_permission(tmp_path, monkeypatch):
         files=lambda: FilesApi(),
         permissions=lambda: PermissionsApi(),
     )
-    monkeypatch.setattr(main, "_drive_service", lambda _email: service)
+    monkeypatch.setattr(main, "_drive_service", lambda _email, _user_id=None: service)
 
     with TestClient(main.app) as client:
+        create_test_session(client)
         response = client.post(
             "/accounts/user%40example.com/files/file_1/share",
             data={"role": "reader"},
@@ -308,15 +376,16 @@ def test_file_link_access_creates_anyone_permission(tmp_path, monkeypatch):
 
 def test_file_sharing_requires_full_drive_scope(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "drivepool.sqlite3")
-    monkeypatch.setattr(main, "list_accounts", lambda _path: [{"email": "user@example.com"}])
-    monkeypatch.setattr(main, "_account_has_scope", lambda _email, _scope: False)
+    monkeypatch.setattr(main, "list_accounts", lambda _path, _user_id=None: [{"email": "user@example.com"}])
+    monkeypatch.setattr(main, "_account_has_scope", lambda _email, _scope, _user_id=None: False)
     monkeypatch.setattr(
         main,
         "_drive_service",
-        lambda _email: (_ for _ in ()).throw(AssertionError("Google API must not be called")),
+        lambda _email, _user_id=None: (_ for _ in ()).throw(AssertionError("Google API must not be called")),
     )
 
     with TestClient(main.app) as client:
+        create_test_session(client)
         response = client.post(
             "/accounts/user%40example.com/files/file_1/share",
             data={"role": "reader"},
@@ -325,3 +394,53 @@ def test_file_sharing_requires_full_drive_scope(tmp_path, monkeypatch):
 
     assert response.status_code == 303
     assert "Reconnect+this+Google+account+and+approve+full+Drive+access" in response.headers["location"]
+
+
+def test_platform_account_isolation_and_global_search(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "drivepool.sqlite3")
+
+    class FilesApi:
+        def list(self, **kwargs):
+            assert "quarterly" in kwargs["q"]
+            return self
+
+        def execute(self):
+            return {
+                "files": [
+                    {
+                        "id": "file_1",
+                        "name": "Quarterly plan.pdf",
+                        "mimeType": "application/pdf",
+                        "size": "2048",
+                        "modifiedTime": "2027-01-01T10:00:00Z",
+                        "webViewLink": "https://drive.google.com/file/d/file_1/view",
+                    }
+                ]
+            }
+
+    service = SimpleNamespace(files=lambda: FilesApi())
+    monkeypatch.setattr(
+        main,
+        "list_accounts",
+        lambda _path, user_id=None: [{"email": "owned@example.com"}] if user_id else [],
+    )
+    monkeypatch.setattr(main, "_drive_service", lambda _email, _user_id=None: service)
+
+    with TestClient(main.app) as client:
+        create_test_session(client)
+        response = client.get("/search?q=quarterly")
+
+        second_user = client.post(
+            "/register",
+            data={
+                "name": "Second User",
+                "email": "second@example.com",
+                "password": "test-password",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 200
+    assert "Quarterly plan.pdf" in response.text
+    assert "owned@example.com" in response.text
+    assert second_user.status_code == 303

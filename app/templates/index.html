@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Aeon | Storage overview</title>
+  <title>Drive-Pool | Storage overview</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -11,11 +11,20 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="Aeon home"><span class="brand-mark">A</span><span>aeon</span></a>
-    <div class="topbar-meta"><span class="status-dot"></span> Personal workspace</div>
+    <a class="brand" href="/" aria-label="Drive-Pool home"><span class="brand-mark">D</span><span>Drive-Pool</span></a>
+    <div class="topbar-actions">
+      <span class="topbar-user">{{ user.name }}</span>
+      <form method="post" action="/logout"><button class="logout-button" type="submit">Log out</button></form>
+    </div>
   </header>
 
   <main class="shell">
+    <form class="global-search" method="get" action="/search">
+      <span aria-hidden="true">⌕</span>
+      <input type="search" name="q" placeholder="Search files across all drives…" aria-label="Search files across all drives">
+      <kbd>⌘ K</kbd>
+      <button type="submit">Search</button>
+    </form>
     <section class="page-heading">
       <div>
         <p class="eyebrow">STORAGE OVERVIEW</p>
@@ -35,7 +44,7 @@
           <p class="eyebrow">KNOWN FINITE QUOTA</p>
           <div class="storage-total">{{ format_bytes(summary.capacity_bytes) }} <span>across connected drives</span></div>
         </div>
-        <div class="account-count"><span class="count-icon">↗</span><span><strong>{{ summary.connected_accounts }}</strong> connected<br>Google account{% if summary.connected_accounts != 1 %}s{% endif %}</span></div>
+        <div class="account-count"><span class="count-icon">↗</span><span><strong>{{ summary.connected_accounts }}</strong> linked<br>Google account{% if summary.connected_accounts != 1 %}s{% endif %}</span></div>
       </div>
       <div class="progress-track" role="progressbar" aria-label="Finite quota used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ summary.used_percent|round|int }}">
         <div class="progress-used" style="width: {{ summary.used_percent }}%"></div>
@@ -45,6 +54,49 @@
         <span><i class="legend-dot free-dot"></i>{{ format_bytes(summary.available_bytes) }} available</span>
         <span class="legend-note">Finite quota known for {{ summary.finite_quota_accounts }} of {{ summary.connected_accounts }} drives</span>
       </div>
+      {% if storage_breakdown %}
+        <details class="storage-breakdown">
+          <summary class="breakdown-toggle">
+            <span class="breakdown-toggle-title">◉ <strong>Storage by drive</strong></span>
+            <span class="breakdown-toggle-count">{{ storage_breakdown|length }} connected</span>
+            <span class="breakdown-chevron" aria-hidden="true">⌄</span>
+          </summary>
+          <div class="breakdown-grid">
+            {% for drive in storage_breakdown %}
+              <article class="breakdown-card">
+                <div
+                  class="storage-donut{% if drive.used_percent is none %} donut-unavailable{% endif %}"
+                  style="--used-percent: {{ drive.used_percent or 0 }}%; --drive-color: {{ drive.color }}"
+                  role="img"
+                  aria-label="{% if drive.used_percent is not none %}{{ drive.used_percent|round|int }} percent of quota used for {{ drive.email }}{% else %}Storage quota unavailable for {{ drive.email }}{% endif %}">
+                  <span>{% if drive.used_percent is not none %}{{ drive.used_percent|round|int }}<small>%</small>{% else %}—{% endif %}</span>
+                </div>
+                <div class="breakdown-info">
+                  <div class="breakdown-card-heading">
+                    <div class="breakdown-identity">
+                      <strong>{{ drive.label }}</strong>
+                      <span>{{ drive.email }}</span>
+                    </div>
+                    {% if drive.error %}
+                      <span class="drive-health attention">Needs attention</span>
+                    {% endif %}
+                  </div>
+                  {% if drive.used_percent is not none %}
+                    <div class="breakdown-usage">
+                      <strong>{{ format_bytes(drive.used_bytes) }} used</strong>
+                      <span>{{ format_bytes(drive.limit_bytes) }} total · {{ format_bytes(drive.available_bytes) }} free</span>
+                    </div>
+                  {% else %}
+                    {% if drive.used_bytes is not none %}<strong class="breakdown-usage">{{ format_bytes(drive.used_bytes) }} used</strong>{% endif %}
+                    <span class="breakdown-unavailable">{{ drive.error or 'Quota not reported' }}</span>
+                    {% if drive.error %}<a class="reconnect-link" href="/auth/google?login_hint={{ drive.email|urlencode }}">Reconnect</a>{% endif %}
+                  {% endif %}
+                </div>
+              </article>
+            {% endfor %}
+          </div>
+        </details>
+      {% endif %}
       <p class="quota-caveat">Accounts stay separate in Google Drive; this dashboard does not merge accounts or increase their quota.</p>
     </section>
 
@@ -62,11 +114,11 @@
                 <div>
                   <strong>{{ drive.display_name or drive.email }}</strong>
                   <span>{{ drive.email }}</span>
-                  <a class="drive-open" href="/accounts/{{ drive.email }}/files">Open drive <span aria-hidden="true">↗</span></a>
+                  {% if not drive.error %}<a class="drive-open" href="/accounts/{{ drive.email }}/files">Open drive <span aria-hidden="true">↗</span></a>{% endif %}
                 </div>
               </div>
               {% if drive.error %}
-                <div class="drive-error"><span class="error-dot"></span>{{ drive.error }}</div>
+                <div class="drive-error"><span class="error-dot"></span>{{ drive.error }} <a href="/auth/google?login_hint={{ drive.email|urlencode }}">Reconnect</a></div>
                 <div class="drive-usage muted">Quota unavailable</div>
               {% else %}
                 <div class="mini-meter"><div style="width: {{ (drive.used_bytes / drive.limit_bytes * 100) if drive.limit_bytes else 0 }}%"></div></div>
@@ -82,7 +134,7 @@
         <div class="empty-state"><div class="empty-mark">+</div><h3>No drives connected</h3><p>Connect a Google account to see its storage usage here.</p><a href="/auth/google" class="text-link">Connect your first drive <span>↗</span></a></div>
       {% endif %}
     </section>
-    <footer><span>Aeon</span><span>Quota details provided by Google Drive</span></footer>
+    <footer><span>Drive-Pool</span><span>Quota details provided by Google Drive</span></footer>
   </main>
 </body>
 </html>

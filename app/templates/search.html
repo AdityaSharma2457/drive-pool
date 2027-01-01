@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Search | Drive-Pool</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Drive-Pool home"><span class="brand-mark">D</span><span>Drive-Pool</span></a>
+    <div class="topbar-actions">
+      <span class="topbar-user">{{ user.name }}</span>
+      <form method="post" action="/logout"><button class="logout-button" type="submit">Log out</button></form>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="search-heading">
+      <div>
+        <p class="eyebrow">GLOBAL SEARCH</p>
+        <h1>Find files across your drives</h1>
+      </div>
+    </section>
+
+    <form class="global-search search-page-search" method="get" action="/search">
+      <span aria-hidden="true">⌕</span>
+      <input type="search" name="q" value="{{ query }}" placeholder="Search file names and content…" autofocus>
+      <button type="submit">Search</button>
+    </form>
+
+    {% if errors %}
+      <div class="search-notice">Search could not finish for {{ errors|length }} connected account{% if errors|length != 1 %}s{% endif %}. Reconnect it to retry.</div>
+    {% endif %}
+
+    {% if query %}
+      <section class="search-results">
+        <div class="search-result-heading">
+          <h2>{{ results|length }} result{% if results|length != 1 %}s{% endif %}</h2>
+          <span>for “{{ query }}”</span>
+        </div>
+        {% if results %}
+          <div class="search-list">
+            {% for file in results %}
+              <article class="search-result">
+                <div class="file-type-icon {% if file.is_folder %}folder-type{% endif %}" aria-hidden="true">{% if file.is_folder %}▰{% else %}▤{% endif %}</div>
+                <div class="search-result-name">
+                  {% if file.is_folder %}
+                    <a href="/accounts/{{ file.account_email }}/files?folder_id={{ file.id }}">{{ file.name }}</a>
+                  {% elif file.webViewLink %}
+                    <a href="{{ file.webViewLink }}" target="_blank" rel="noopener noreferrer">{{ file.name }}</a>
+                  {% else %}
+                    <strong>{{ file.name }}</strong>
+                  {% endif %}
+                  <span>{{ file.account_email }}</span>
+                </div>
+                <time>{{ file.modifiedTime[:10] if file.modifiedTime else '—' }}</time>
+                <span class="file-size">{{ format_bytes(file.size|int if file.size else none) }}</span>
+              </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="empty-state"><div class="empty-mark">⌕</div><h3>No matching files</h3><p>Try another name or a shorter search phrase.</p></div>
+        {% endif %}
+      </section>
+    {% endif %}
+  </main>
+</body>
+</html>

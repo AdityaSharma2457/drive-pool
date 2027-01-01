@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Aeon | Drive files</title>
+  <title>Drive-Pool | Drive files</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -11,8 +11,11 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="Aeon home"><span class="brand-mark">A</span><span>aeon</span></a>
-    <a class="topbar-meta" href="/">← Storage overview</a>
+    <a class="brand" href="/" aria-label="Drive-Pool home"><span class="brand-mark">D</span><span>Drive-Pool</span></a>
+    <div class="topbar-actions">
+      <a class="topbar-link" href="/">← Storage overview</a>
+      <form method="post" action="/logout"><button class="logout-button" type="submit">Log out</button></form>
+    </div>
   </header>
   <main class="shell drive-shell">
     <section class="drive-page-heading">
@@ -121,7 +124,7 @@
         {% endif %}
       </section>
     {% endif %}
-    <footer><span>Aeon</span><span>Files shown directly from Google Drive</span></footer>
+    <footer><span>Drive-Pool</span><span>Files shown directly from Google Drive</span></footer>
   </main>
   <script>
     document.addEventListener("click", async (event) => {

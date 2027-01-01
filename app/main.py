@@ -11,6 +11,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
@@ -20,9 +21,12 @@ from googleapiclient.http import MediaIoBaseUpload
 
 from app.storage import DriveUsage, summarize_storage
 from app.store import (
+    authenticate_user,
+    consume_oauth_state_details,
+    create_user,
     delete_account,
-    consume_oauth_state,
     get_credentials,
+    get_user,
     initialize_database,
     list_accounts,
     save_oauth_state,
@@ -58,17 +62,37 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Aeon", lifespan=lifespan)
+app = FastAPI(title="Drive-Pool", lifespan=lifespan)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=os.getenv("SESSION_SECRET_KEY") or os.getenv("TOKEN_ENCRYPTION_KEY") or "local-development-change-me",
+    https_only=os.getenv("APP_HTTPS", "false").lower() == "true",
+    same_site="lax",
+)
 app.mount("/static", StaticFiles(directory=ROOT / "app" / "static"), name="static")
 templates = Jinja2Templates(directory=ROOT / "app" / "templates")
 
 
-def _read_drive_usage(account: dict[str, str]) -> DriveUsage:
-    credentials_info = get_credentials(DATABASE_PATH, account["email"])
+def _current_user(request: Request) -> dict | None:
+    user_id = request.session.get("user_id")
+    if not user_id:
+        return None
+    return get_user(DATABASE_PATH, int(user_id))
+
+
+def _require_user(request: Request) -> dict:
+    user = _current_user(request)
+    if not user:
+        raise HTTPException(status_code=303, headers={"Location": "/login"})
+    return user
+
+
+def _read_drive_usage(account: dict[str, str], user_id: int) -> DriveUsage:
+    credentials_info = get_credentials(DATABASE_PATH, account["email"], user_id)
     credentials = Credentials.from_authorized_user_info(credentials_info, SCOPES)
     if credentials.expired and credentials.refresh_token:
         credentials.refresh(GoogleRequest())
-        save_account(DATABASE_PATH, account["email"], credentials.to_json())
+        save_account(DATABASE_PATH, account["email"], credentials.to_json(), user_id)
 
     service = build("drive", "v3", credentials=credentials, cache_discovery=False)
     about = service.about().get(
@@ -84,17 +108,17 @@ def _read_drive_usage(account: dict[str, str]) -> DriveUsage:
     )
 
 
-def _drive_service(email: str):
-    credentials_info = get_credentials(DATABASE_PATH, email)
+def _drive_service(email: str, user_id: int):
+    credentials_info = get_credentials(DATABASE_PATH, email, user_id)
     credentials = Credentials.from_authorized_user_info(credentials_info, SCOPES)
     if credentials.expired and credentials.refresh_token:
         credentials.refresh(GoogleRequest())
-        save_account(DATABASE_PATH, email, credentials.to_json())
+        save_account(DATABASE_PATH, email, credentials.to_json(), user_id)
     return build("drive", "v3", credentials=credentials, cache_discovery=False)
 
 
-def _account_has_scope(email: str, required_scope: str) -> bool:
-    credentials_info = get_credentials(DATABASE_PATH, email)
+def _account_has_scope(email: str, required_scope: str, user_id: int) -> bool:
+    credentials_info = get_credentials(DATABASE_PATH, email, user_id)
     scopes = credentials_info.get("scopes", [])
     if isinstance(scopes, str):
         scopes = scopes.split()
@@ -183,13 +207,64 @@ def _fetch_google_token(flow, authorization_response: str) -> None:
             os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = previous_setting
 
 
+@app.get("/register", response_class=HTMLResponse)
+def register_page(request: Request):
+    if _current_user(request):
+        return RedirectResponse("/", 303)
+    return templates.TemplateResponse(
+        request=request,
+        name="auth.html",
+        context={"mode": "register", "error": request.query_params.get("error")},
+    )
+
+
+@app.post("/register")
+def register(request: Request, name: str = Form(...), email: str = Form(...), password: str = Form(...)):
+    try:
+        user = create_user(DATABASE_PATH, name, email, password)
+    except ValueError as error:
+        return RedirectResponse(f"/register?error={quote_plus(str(error))}", 303)
+    if user is None:
+        return RedirectResponse("/register?error=An+account+with+this+email+already+exists", 303)
+    request.session["user_id"] = user["id"]
+    return RedirectResponse("/", 303)
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    if _current_user(request):
+        return RedirectResponse("/", 303)
+    return templates.TemplateResponse(
+        request=request,
+        name="auth.html",
+        context={"mode": "login", "error": request.query_params.get("error")},
+    )
+
+
+@app.post("/login")
+def login(request: Request, email: str = Form(...), password: str = Form(...)):
+    user = authenticate_user(DATABASE_PATH, email, password)
+    if user is None:
+        return RedirectResponse("/login?error=Invalid+email+or+password", 303)
+    request.session["user_id"] = user["id"]
+    request.session["user_name"] = user["name"]
+    return RedirectResponse("/", 303)
+
+
+@app.post("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/login", 303)
+
+
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
-    accounts = list_accounts(DATABASE_PATH)
+    user = _require_user(request)
+    accounts = list_accounts(DATABASE_PATH, user["id"])
     drives = []
     for account in accounts:
         try:
-            drives.append(_read_drive_usage(account))
+            drives.append(_read_drive_usage(account, user["id"]))
         except Exception as error:
             detail = "Reconnect this account to refresh its quota."
             if isinstance(error, HttpError) and error.resp.status == 403:
@@ -197,12 +272,32 @@ def dashboard(request: Request):
             drives.append(DriveUsage(email=account["email"], error=detail))
 
     summary = summarize_storage(drives)
+    colors = ("#8bd2af", "#c5e17d", "#8cb9ed", "#f2ae83", "#c5a4ec", "#63c6c2")
+    storage_breakdown = []
+    for index, drive in enumerate(drives):
+        used_percent = None
+        if drive.used_bytes is not None and drive.limit_bytes:
+            used_percent = min(drive.used_bytes / drive.limit_bytes * 100, 100)
+        storage_breakdown.append(
+            {
+                "email": drive.email,
+                "label": drive.display_name or drive.email,
+                "used_bytes": drive.used_bytes,
+                "limit_bytes": drive.limit_bytes,
+                "available_bytes": drive.available_bytes,
+                "used_percent": used_percent,
+                "color": colors[index % len(colors)],
+                "error": drive.error,
+            }
+        )
     return templates.TemplateResponse(
         request=request,
         name="index.html",
         context={
+            "user": user,
             "accounts": drives,
             "summary": summary,
+            "storage_breakdown": storage_breakdown,
             "format_bytes": _format_bytes,
             "client_configured": CLIENT_SECRETS_PATH.is_file(),
             "notice": request.query_params.get("notice"),
@@ -212,6 +307,7 @@ def dashboard(request: Request):
 
 @app.get("/auth/google")
 def google_login(request: Request, login_hint: str | None = None):
+    user = _require_user(request)
     if not CLIENT_SECRETS_PATH.is_file():
         return RedirectResponse("/?notice=Add+Google+OAuth+credentials+to+connect+an+account", 303)
     if not os.getenv("TOKEN_ENCRYPTION_KEY"):
@@ -226,7 +322,7 @@ def google_login(request: Request, login_hint: str | None = None):
         prompt="consent select_account",
         login_hint=login_hint,
     )
-    save_oauth_state(DATABASE_PATH, state, flow.code_verifier)
+    save_oauth_state(DATABASE_PATH, state, flow.code_verifier, user["id"])
     return RedirectResponse(authorization_url, 303)
 
 
@@ -237,9 +333,20 @@ def google_callback(request: Request):
         return RedirectResponse("/?notice=Google+sign-in+state+did+not+match", 303)
     if request.query_params.get("error"):
         return RedirectResponse("/?notice=Google+account+connection+was+cancelled", 303)
-    code_verifier = consume_oauth_state(DATABASE_PATH, state)
-    if not code_verifier:
+    oauth_details = consume_oauth_state_details(DATABASE_PATH, state)
+    if not oauth_details:
         return RedirectResponse("/?notice=OAuth+state+expired+or+already+used;+start+again", 303)
+    code_verifier, oauth_user_id = oauth_details
+    if oauth_user_id is None:
+        return RedirectResponse("/login?error=Sign+in+before+connecting+Google+Drive", 303)
+    platform_user = get_user(DATABASE_PATH, oauth_user_id)
+    if not platform_user:
+        return RedirectResponse("/login?error=Your+account+is+no+longer+available", 303)
+    signed_in_user = _current_user(request)
+    if signed_in_user and signed_in_user["id"] != platform_user["id"]:
+        return RedirectResponse("/?notice=Google+account+connection+did+not+match+your+session", 303)
+    request.session["user_id"] = platform_user["id"]
+    request.session["user_name"] = platform_user["name"]
 
     stage = "token exchange"
     try:
@@ -258,12 +365,12 @@ def google_callback(request: Request):
             raise ValueError("Google did not grant all requested Drive scopes")
         stage = "Google Drive account lookup"
         service = build("drive", "v3", credentials=credentials, cache_discovery=False)
-        user = service.about().get(fields="user(emailAddress)").execute().get("user", {})
-        email = user.get("emailAddress")
+        google_profile = service.about().get(fields="user(emailAddress)").execute().get("user", {})
+        email = google_profile.get("emailAddress")
         if not email:
             raise ValueError("Google did not return an account email")
         stage = "encrypted token storage"
-        save_account(DATABASE_PATH, email, credentials.to_json())
+        save_account(DATABASE_PATH, email, credentials.to_json(), platform_user["id"])
     except Exception as error:
         oauth_error_code = getattr(error, "error", None)
         logger.error(
@@ -298,11 +405,12 @@ def browse_drive(
     folder_id: str | None = None,
     page_token: str | None = None,
 ):
-    if email not in {account["email"] for account in list_accounts(DATABASE_PATH)}:
+    user = _require_user(request)
+    if email not in {account["email"] for account in list_accounts(DATABASE_PATH, user["id"])}:
         return RedirectResponse("/?notice=Connect+this+Google+account+first", 303)
     _validate_folder_id(folder_id)
     try:
-        service = _drive_service(email)
+        service = _drive_service(email, user["id"])
         current_folder = None
         parent_folder_id = None
         if folder_id:
@@ -342,6 +450,7 @@ def browse_drive(
             request=request,
             name="drive.html",
             context={
+                "user": user,
                 "email": email,
                 "error": "Could not load this Drive. Reconnect the account and try again.",
                 "files": [],
@@ -380,7 +489,7 @@ def browse_drive(
             "next_page_url": next_page_url,
             "notice": request.query_params.get("notice"),
             "shared_link": request.query_params.get("shared_link"),
-            "has_sharing_scope": _account_has_scope(email, SHARING_SCOPE),
+            "has_sharing_scope": _account_has_scope(email, SHARING_SCOPE, user["id"]),
             "format_bytes": _format_bytes,
         },
     )
@@ -388,11 +497,13 @@ def browse_drive(
 
 @app.post("/accounts/{email}/upload")
 def upload_to_drive(
+    request: Request,
     email: str,
     file: UploadFile = File(...),
     folder_id: str = Form(""),
 ):
-    if email not in {account["email"] for account in list_accounts(DATABASE_PATH)}:
+    user = _require_user(request)
+    if email not in {account["email"] for account in list_accounts(DATABASE_PATH, user["id"])}:
         return RedirectResponse("/?notice=Connect+this+Google+account+first", 303)
     folder_id = folder_id or None
     _validate_folder_id(folder_id)
@@ -400,7 +511,7 @@ def upload_to_drive(
         return RedirectResponse(_drive_path(email, folder_id), 303)
 
     try:
-        service = _drive_service(email)
+        service = _drive_service(email, user["id"])
         body = {"name": Path(file.filename).name}
         if folder_id:
             body["parents"] = [folder_id]
@@ -426,12 +537,14 @@ def upload_to_drive(
 
 @app.post("/accounts/{email}/files/{file_id}/share")
 def set_file_link_access(
+    request: Request,
     email: str,
     file_id: str,
     role: str = Form(...),
     folder_id: str = Form(""),
 ):
-    if email not in {account["email"] for account in list_accounts(DATABASE_PATH)}:
+    user = _require_user(request)
+    if email not in {account["email"] for account in list_accounts(DATABASE_PATH, user["id"])}:
         return RedirectResponse("/?notice=Connect+this+Google+account+first", 303)
     _validate_folder_id(folder_id or None)
     if not re.fullmatch(r"[A-Za-z0-9_-]+", file_id):
@@ -439,7 +552,7 @@ def set_file_link_access(
     if role not in {"reader", "commenter", "writer", "none"}:
         raise HTTPException(status_code=400, detail="Unsupported link access role")
     try:
-        if not _account_has_scope(email, SHARING_SCOPE):
+        if not _account_has_scope(email, SHARING_SCOPE, user["id"]):
             return _drive_redirect(
                 email,
                 folder_id or None,
@@ -449,7 +562,7 @@ def set_file_link_access(
         return _drive_redirect(email, folder_id or None, "Reconnect this Google account before sharing files")
 
     try:
-        service = _drive_service(email)
+        service = _drive_service(email, user["id"])
         file_resource = service.files().get(
             fileId=file_id,
             fields="id,webViewLink,permissions(id,type,role),capabilities(canShare)",
@@ -524,9 +637,48 @@ def set_file_link_access(
 
 
 @app.post("/accounts/{email}/disconnect")
-def disconnect_account(email: str):
-    delete_account(DATABASE_PATH, email)
+def disconnect_account(request: Request, email: str):
+    user = _require_user(request)
+    delete_account(DATABASE_PATH, email, user["id"])
     return RedirectResponse("/?notice=Google+Drive+account+disconnected", 303)
+
+
+@app.get("/search", response_class=HTMLResponse)
+def search_files(request: Request, q: str = ""):
+    user = _require_user(request)
+    query = q.strip()
+    results = []
+    errors = []
+    if query:
+        escaped_query = query.replace("\\", "\\\\").replace("'", "\\'")
+        for account in list_accounts(DATABASE_PATH, user["id"]):
+            try:
+                service = _drive_service(account["email"], user["id"])
+                response = service.files().list(
+                    q=f"fullText contains '{escaped_query}' and trashed=false",
+                    pageSize=25,
+                    spaces="drive",
+                    orderBy="modifiedTime desc",
+                    fields="files(id,name,mimeType,size,modifiedTime,webViewLink)",
+                ).execute()
+                for drive_file in response.get("files", []):
+                    drive_file["account_email"] = account["email"]
+                    drive_file["is_folder"] = drive_file.get("mimeType") == "application/vnd.google-apps.folder"
+                    results.append(drive_file)
+            except Exception as error:
+                logger.error("Drive search failed for %s: %s", account["email"], type(error).__name__)
+                errors.append(account["email"])
+    return templates.TemplateResponse(
+        request=request,
+        name="search.html",
+        context={
+            "user": user,
+            "query": query,
+            "results": results,
+            "errors": errors,
+            "format_bytes": _format_bytes,
+        },
+    )
 
 
 @app.get("/health")
