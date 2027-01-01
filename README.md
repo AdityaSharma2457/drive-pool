@@ -1,74 +1,84 @@
 <div align="center">
 
-# Aeon
+<!-- Replace the placeholder below with a screenshot or demo GIF of the app. -->
 
-**One dashboard for all your Google Drive accounts.**
+# Drive-Pool
 
-Connect multiple Google Drive accounts you own, see their quota usage side by side, browse folders and files, upload to the account and folder of your choice, and manage link sharing, all from a single FastAPI app.
+### Your Google Drive accounts. One clean workspace.
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![FastAPI](https://img.shields.io/badge/FastAPI-starter-009688)
-![Status](https://img.shields.io/badge/status-local%20starter-orange)
+[![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Google Drive](https://img.shields.io/badge/Google%20Drive-4285F4?style=for-the-badge&logo=googledrive&logoColor=white)](https://developers.google.com/drive)
+[![License](https://img.shields.io/badge/License-Not%20Specified-lightgrey?style=for-the-badge)](#license)
+
+**Browse, upload, monitor, and share** across multiple Google Drive accounts from a single FastAPI dashboard.
+
+[Getting Started](#-quick-start) · [Features](#-features) · [Configuration](#-configuration) · [Security](#-security) · [Contributing](#-contributing)
 
 </div>
 
 ---
 
 > [!IMPORTANT]
-> **Aeon does not merge Google Drive accounts or increase their quotas.** Accounts remain separate with Google. Aeon lets you browse, upload to, and configure link access for files in each account independently.
+> **Drive-Pool does not merge Google Drive accounts or increase their quotas.**
+> Each account keeps its own storage and permissions. Drive-Pool provides a unified view and management experience for accounts you own.
 
-## Table of contents
+## Why Drive-Pool?
 
-- [Features](#features)
-- [Tech stack](#tech-stack)
-- [Project structure](#project-structure)
-- [Getting started](#getting-started)
-- [Configuration](#configuration)
-- [Running the tests](#running-the-tests)
-- [Security notes](#security-notes)
-- [Before production](#before-production)
-- [Limitations](#limitations)
-- [Contributing](#contributing)
-
-## Features
-
-- **Connect multiple accounts**: link several Google accounts owned by the same user through Google OAuth.
-- **Quota overview**: view storage usage for every connected account.
-- **Browse**: navigate folders and files in each account.
-- **Upload**: send files to a chosen account and folder.
-- **Link access**: configure link sharing for files in each account.
-- **Encrypted credentials**: OAuth tokens are encrypted before being saved in the local SQLite database.
-
-## Tech stack
-
-| Layer | Technology |
-| --- | --- |
-| Web framework | FastAPI, served by Uvicorn |
-| Templating | Jinja2 |
-| Google integration | `google-api-python-client`, `google-auth-oauthlib` |
-| Token encryption | `cryptography` (Fernet) |
-| Config | `python-dotenv` |
-| Storage | SQLite (local) |
-| Testing | pytest |
-
-## Project structure
+Managing several Google accounts usually means switching tabs, losing context, and repeating the same uploads. Drive-Pool brings those accounts into one focused dashboard:
 
 ```text
-.
-├── app/                # FastAPI application
-├── tests/              # Test suite (pytest)
-├── .gitignore
-├── README.md
-└── requirements.txt
+Google Account A ─┐
+                  ├──► Drive-Pool Dashboard
+Google Account B ─┤     ├─ Combined quota overview
+                  │     ├─ Account-specific file browser
+Google Account C ─┘     ├─ Targeted uploads
+                        └─ Link-sharing controls
 ```
 
-## Getting started
+## ✨ Features
+
+| Feature | What it does |
+| :--- | :--- |
+| **Multi-account dashboard** | Connect several Google accounts and view them side by side |
+| **Storage overview** | Track used, available, and known finite quota across drives |
+| **Folder browser** | Navigate folders, files, and nested locations in each account |
+| **Account-aware uploads** | Choose the destination account and folder for every upload |
+| **Link sharing** | Set Viewer, Commenter, or Editor access—or remove link access |
+| **Shared link copy** | Quickly copy a generated shared-file link from the browser |
+| **Encrypted credentials** | Encrypt saved OAuth tokens and OAuth state in a local SQLite database |
+| **Reconnect support** | Refresh permissions for existing Google accounts |
+
+## 🖼️ Screenshots
+
+The app currently uses an account overview and a dedicated file-browser page:
+
+- **Storage dashboard** — combined quota summary and connected accounts
+- **Drive browser** — breadcrumbs, uploads, file details, pagination, and sharing controls
+
+> Screenshots are coming soon. Add them to this section as `docs/screenshots/dashboard.png` and `docs/screenshots/browser.png` for an even more visual README.
+
+## 🧰 Tech Stack
+
+| Area | Technology |
+| :--- | :--- |
+| Web framework | FastAPI |
+| ASGI server | Uvicorn |
+| HTML templates | Jinja2 |
+| Google integration | Google Drive API, OAuth 2.0 |
+| Credentials | Cryptography / Fernet |
+| Local storage | SQLite |
+| Configuration | python-dotenv |
+| Tests | pytest |
+
+## 🚀 Quick Start
 
 ### Prerequisites
 
-- Python 3.10 or newer
-- A Google Cloud project with the Google Drive API enabled
-- One or more Google accounts you want to connect
+- Windows, macOS, or Linux
+- Python **3.10 or newer**
+- A Google account
+- A Google Cloud project with the **Google Drive API** enabled
 
 ### 1. Clone the repository
 
@@ -77,109 +87,193 @@ git clone https://github.com/AdityaSharma2457/drive-pool.git
 cd drive-pool
 ```
 
-### 2. Create a virtual environment and install dependencies
+### 2. Create a virtual environment
+
+<details open>
+<summary><strong>Windows (PowerShell)</strong></summary>
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
-
-<details>
-<summary>macOS / Linux equivalent</summary>
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
 </details>
 
-### 3. Create Google OAuth credentials
+<details>
+<summary><strong>macOS / Linux</strong></summary>
 
-1. In [Google Cloud Console](https://console.cloud.google.com/), create an OAuth client for a **Web application**.
-2. Enable the **Google Drive API** for the project.
-3. Add `http://localhost:8000/auth/google/callback` as an authorized redirect URI.
-4. Download the client JSON into the project root and name it `credentials.json`.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
 
-### 4. Configure environment variables
+</details>
 
-Copy `.env.example` to `.env`, then generate the token-encryption key in PowerShell:
+### 3. Configure Google OAuth
 
-```powershell
+1. Open [Google Cloud Console](https://console.cloud.google.com/).
+2. Create or select a project.
+3. Enable the **Google Drive API**.
+4. Configure the OAuth consent screen.
+5. Create an OAuth 2.0 client for a **Web application**.
+6. Add this authorized redirect URI:
+
+   ```text
+   http://localhost:8000/auth/google/callback
+   ```
+
+7. Download the client credentials JSON and save it in the project root as:
+
+   ```text
+   credentials.json
+   ```
+
+### 4. Generate an encryption key
+
+```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Put the output in `TOKEN_ENCRYPTION_KEY`.
+Copy the generated key and create a `.env` file in the project root:
+
+```dotenv
+TOKEN_ENCRYPTION_KEY=your-generated-fernet-key
+GOOGLE_CLIENT_SECRETS_FILE=credentials.json
+GOOGLE_REDIRECT_URI=http://localhost:8000/auth/google/callback
+DATABASE_PATH=data/drivepool.sqlite3
+```
 
 > [!WARNING]
-> Keep this key stable and private. Losing it makes saved account tokens and pending OAuth requests unreadable.
+> Keep `TOKEN_ENCRYPTION_KEY` private and unchanged. Losing or changing it will make previously stored credentials unreadable.
 
-### 5. Start the server
+### 5. Start Drive-Pool
 
-```powershell
+```bash
 uvicorn app.main:app --reload
 ```
 
-### 6. Connect your accounts
+Open **[http://localhost:8000](http://localhost:8000)** and connect a Google account.
 
-Open <http://localhost:8000> and connect each Google account.
+The health endpoint is available at **[http://localhost:8000/health](http://localhost:8000/health)**.
 
-Existing accounts must reconnect and approve the updated access request for full Drive browsing, uploads, and link permissions. Aeon uses the broad `drive` scope because Google does not provide a permissions-only scope for managing sharing on arbitrary existing files. OAuth credentials are encrypted in the local SQLite database.
+## ⚙️ Configuration
 
-## Configuration
+| Setting | Required | Default | Purpose |
+| :--- | :---: | :--- | :--- |
+| `TOKEN_ENCRYPTION_KEY` | Yes | — | Fernet key for encrypted credentials and OAuth state |
+| `GOOGLE_CLIENT_SECRETS_FILE` | No | `credentials.json` | Google OAuth client JSON |
+| `GOOGLE_REDIRECT_URI` | No | `http://localhost:8000/auth/google/callback` | OAuth callback URL |
+| `DATABASE_PATH` | No | `data/drivepool.sqlite3` | Local SQLite database location |
 
-| Item | Purpose |
-| --- | --- |
-| `credentials.json` | Google OAuth web client credentials, placed in the project root |
-| `.env` | Local environment settings, copied from `.env.example` |
-| `TOKEN_ENCRYPTION_KEY` | Fernet key used to encrypt saved OAuth tokens and pending OAuth requests |
+Environment variables in `.env` are loaded from the project root.
 
-Never commit `credentials.json`, `.env`, or the SQLite database. Check that `.gitignore` covers them before pushing.
+## 🗂️ Project Structure
 
-## Running the tests
+```text
+drive-pool/
+├── app/
+│   ├── main.py          # FastAPI routes and Google Drive integration
+│   ├── storage.py       # Quota calculations
+│   ├── store.py         # Encrypted SQLite storage
+│   ├── static/
+│   │   └── style.css
+│   └── templates/
+│       ├── index.html   # Account dashboard
+│       └── drive.html   # File browser
+├── tests/
+│   ├── test_app.py
+│   └── test_storage.py
+├── .gitignore
+├── requirements.txt
+└── README.md
+```
 
-```powershell
+## 🧪 Testing
+
+Run the complete test suite:
+
+```bash
 pytest
 ```
 
-## Security notes
+Run it with verbose output:
 
-- Tokens are encrypted at rest with a Fernet key you control.
-- The `drive` scope grants broad access to the connected account's files. Only connect accounts you own and trust this app with.
-- **Link access can expose files to anyone who receives the link**, and editor access allows those recipients to modify them. Use it deliberately.
+```bash
+pytest -v
+```
 
-## Before production
+## 🔐 Security
 
-This starter is intended for **one local operator**. Do not expose it publicly as-is.
+- OAuth tokens are encrypted at rest with a Fernet key controlled by the operator.
+- OAuth state uses a hash and is encrypted in SQLite.
+- Drive-Pool requests broad `drive` access because Google does not offer a permissions-only scope for sharing arbitrary existing files.
+- Only connect accounts you own and trust this application with.
+- Link sharing can expose a file to anyone who has the link. Review the role carefully before saving:
 
-- The `drive` scope is restricted and requires Google OAuth verification. Public distribution may also require a security assessment.
-- A multi-user service additionally needs:
-  - authentication
-  - tenant-scoped token storage
-  - CSRF protection
-  - HTTPS
-  - managed secrets
-  - rate limits
-  - production database and storage operations
+  | Role | Access |
+  | :--- | :--- |
+  | Viewer | Read-only |
+  | Commenter | View and comment |
+  | Editor | Modify the file |
+  | Remove | Turn off public link access |
 
-## Limitations
+> [!CAUTION]
+> Never commit `credentials.json`, `.env`, the SQLite database, or the encryption key.
 
-- Each Google account keeps its own quota, and Aeon cannot pool or extend them.
-- Aeon is a Drive browser and uploader, **not an object store**. It exposes no S3-compatible API, so it is not a drop-in storage backend for VMs or applications.
-- Google Drive API rate limits and per-account upload caps still apply.
-- If an account's OAuth token expires or is revoked, that account must be reconnected.
-- Use of the Drive API should stay within [Google's Terms of Service](https://developers.google.com/terms). Using many accounts specifically to get around free-tier quotas may violate them.
+## 🚧 Local Use vs. Production
 
-## Contributing
+Drive-Pool is designed as a **single-operator local application**. The current implementation does not provide:
 
-Issues and pull requests are welcome. Before opening a PR:
+- public multi-user authentication
+- tenant-separated account storage
+- CSRF protection
+- HTTPS termination
+- secrets management
+- rate limiting
+- a managed production database
 
-1. Create a feature branch.
-2. Run `pytest` and make sure the suite passes.
-3. Keep secrets out of commits.
+Do not expose this starter publicly on the internet without adding those controls.
+
+Google's OAuth verification and restricted-scope review process may apply before a public app can request broad Drive access.
+
+## ⚠️ Known Limitations
+
+- Google keeps quotas and permissions separate for every account.
+- Drive-Pool is a Drive browser and upload tool, not a storage backend or S3-compatible API.
+- Google Drive API limits and account-specific upload limits still apply.
+- Revoked or expired OAuth credentials require reconnecting the account.
+- Some organization policies prevent external link sharing or editing permissions.
+- Use of Google Drive APIs must remain within [Google's Terms of Service](https://developers.google.com/terms).
+
+## 🤝 Contributing
+
+Contributions are welcome.
+
+1. Fork the repository.
+2. Create a descriptive branch:
+   ```bash
+   git checkout -b feature/your-feature-name
+   ```
+3. Make your changes and add focused tests.
+4. Run `pytest`.
+5. Open a pull request.
+
+Please keep credentials, OAuth tokens, databases, and personal account data out of commits.
 
 ## License
 
-No license has been specified yet. Add a `LICENSE` file (for example MIT) to clarify how others may use this project.
+No license has been specified yet. A license can be added as `LICENSE` to clarify how the project may be used and redistributed.
+
+---
+
+<div align="center">
+
+**Built for a simpler multi-account Google Drive workflow.**
+
+If Drive-Pool helps you, consider leaving a ⭐ on GitHub.
+
+</div>
