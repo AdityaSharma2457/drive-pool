@@ -5,7 +5,7 @@ import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urlencode, urlparse
-from asgi import ASGI
+from workers import ASGI
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -63,7 +63,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Drive-Pool", lifespan=lifespan)
-worker = ASGI(app)
+Default = asgi.entrypoint(app)
 app.add_middleware(
     SessionMiddleware,
     secret_key=os.getenv("SESSION_SECRET_KEY") or os.getenv("TOKEN_ENCRYPTION_KEY") or "local-development-change-me",
